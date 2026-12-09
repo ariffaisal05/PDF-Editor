@@ -1,0 +1,164 @@
+const API_BASE = (
+  import.meta.env.VITE_API_URL || "http://localhost:7860"
+).replace(/\/+$/, "");
+
+const SESSION_STORAGE_KEY = "pdf_editor_session_id";
+
+function generateUuid() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (char) => {
+    const rand = (Math.random() * 16) | 0;
+    const val = char === "x" ? rand : (rand & 0x3) | 0x8;
+    return val.toString(16);
+  });
+}
+
+export function getSessionId() {
+  try {
+    let id = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!id) {
+      id = generateUuid();
+      sessionStorage.setItem(SESSION_STORAGE_KEY, id);
+    }
+    return id;
+  } catch {
+    return generateUuid();
+  }
+}
+
+async function parseError(response) {
+  try {
+    const data = await response.json();
+    if (typeof data?.detail === "string" && data.detail.trim()) {
+      return data.detail;
+    }
+    if (typeof data?.message === "string" && data.message.trim()) {
+      return data.message;
+    }
+  } catch {
+    // Ignore non-JSON error responses
+  }
+  return `Server returned an error (${response.status}).`;
+}
+
+async function apiFetch(path, options = {}) {
+  let response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, options);
+  } catch {
+    throw new Error(
+      "Could not reach the PDF backend. If hosted on Render's free tier, it may be waking up (30–50s)—wait a moment and try again."
+    );
+  }
+
+  if (!response.ok) {
+    const error = new Error(await parseError(response));
+    error.status = response.status;
+    throw error;
+  }
+  return response;
+}
+
+export async function checkHealth() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 65000);
+  try {
+    const response = await fetch(`${API_BASE}/health`, {
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error("Health check failed");
+    }
+    return await response.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function logSession() {
+  try {
+    await fetch(`${API_BASE}/api/session`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: getSessionId() }),
+    });
+  } catch {
+    // Session logging is best-effort and never blocks the UI.
+  }
+}
+
+export async function inspectPdf(file, maxThumbnails = 60) {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("max_thumbnails", String(maxThumbnails));
+  const response = await apiFetch("/api/pdf/inspect", {
+    method: "POST",
+    body: formData,
+  });
+  return response.json();
+}
+
+export async function renderPdfPageUrl(fileOrBlob, page = 1, scale = 1.5, signal) {
+  const formData = new FormData();
+  formData.append("file", fileOrBlob, fileOrBlob.name || "preview.pdf");
+  formData.append("page", String(page));
+  formData.append("scale", String(scale));
+  const response = await apiFetch("/api/pdf/render-page", {
+    method: "POST",
+    body: formData,
+    signal,
+  });
+  const blob = await response.blob();
+  return URL.createObjectURL(blob);
+}
+
+export async function processDateFill(files, selectedDate) {
+  const formData = new FormData();
+  files.forEach((file) => {
+    formData.append("files", file, file.name);
+  });
+  formData.append("selected_date", selectedDate);
+  formData.append("session_id", getSessionId());
+  const response = await apiFetch("/api/date-fill", {
+    method: "POST",
+    body: formData,
+  });
+  return response.json();
+}
+
+export async function mergePdfs(files) {
+  const formData = new FormData();
+  files.forEach((file) => {
+    formData.append("files", file, file.name);
+  });
+  formData.append("session_id", getSessionId());
+  const response = await apiFetch("/api/merge", {
+    method: "POST",
+    body: formData,
+  });
+  return response.json();
+}
+
+export async function splitPdf(file, mode, rangesText = "") {
+  const formData = new FormData();
+  formData.append("file", file, file.name);
+  formData.append("mode", mode);
+  formData.append("ranges_text", rangesText);
+  formData.append("session_id", getSessionId());
+  const response = await apiFetch("/api/split", {
+    method: "POST",
+    body: formData,
+  });
+  return response.json();
+}
+
+export async function fetchAnalytics(password, days) {
+  const response = await apiFetch("/api/analytics/summary", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password, days }),
+  });
+  return response.json();
+}

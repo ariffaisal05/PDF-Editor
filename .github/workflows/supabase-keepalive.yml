@@ -1,0 +1,39 @@
+name: Supabase Keep-Alive
+
+on:
+  schedule:
+    # Run every 3 days at 03:00 UTC to keep the free-tier Supabase project active
+    - cron: "0 3 */3 * *"
+  workflow_dispatch:
+
+jobs:
+  ping-supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Insert keep-alive ping
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SECRET_KEY" ]; then
+            echo "Missing SUPABASE_URL or SUPABASE_SECRET_KEY repository secret."
+            exit 1
+          fi
+
+          BASE_URL="${SUPABASE_URL%/}"
+          HEADERS=(
+            -H "apikey: $SUPABASE_SECRET_KEY"
+            -H "Content-Type: application/json"
+            -H "Prefer: return=minimal"
+          )
+
+          if [[ "$SUPABASE_SECRET_KEY" != sb_secret_* ]]; then
+            HEADERS+=(-H "Authorization: Bearer $SUPABASE_SECRET_KEY")
+          fi
+
+          curl -sS --fail-with-body -X POST \
+            "$BASE_URL/rest/v1/keepalive_pings" \
+            "${HEADERS[@]}" \
+            -d '{"note":"Automated keep-alive ping from GitHub Actions to prevent Supabase free-tier pause"}'
+
+          echo "Supabase keep-alive ping recorded."
