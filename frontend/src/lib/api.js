@@ -107,6 +107,23 @@ function waitWithSignal(ms, signal) {
   });
 }
 
+export async function controlEngine(action) {
+  try {
+    const response = await fetch("/api/engine", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
+    const data = await response.json().catch(() => null);
+    return {
+      ok: response.ok && Boolean(data?.ok),
+      error: data?.error || "",
+    };
+  } catch {
+    return { ok: false, error: "Could not reach engine control endpoint." };
+  }
+}
+
 export async function wakeAndWaitForBackend({
   maxWaitMs = 120000,
   intervalMs = 4000,
@@ -114,10 +131,18 @@ export async function wakeAndWaitForBackend({
   signal,
 } = {}) {
   const startedAt = Date.now();
+  let wakeSent = false;
+
   while (!signal?.aborted) {
     const ok = await checkHealth(signal);
     if (signal?.aborted) return false;
     if (ok) return true;
+
+    if (!wakeSent) {
+      wakeSent = true;
+      await controlEngine("wake");
+      if (signal?.aborted) return false;
+    }
 
     const elapsedMs = Date.now() - startedAt;
     if (elapsedMs >= maxWaitMs) return false;

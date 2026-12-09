@@ -4,7 +4,7 @@ import {
   ExternalLink,
   FileText,
   Layers,
-  RefreshCw,
+  Power,
   Scissors,
 } from "lucide-react";
 
@@ -20,7 +20,7 @@ export default function Navbar({
   backendStatus,
   wakeSeconds = 0,
   backendHealthUrl,
-  onRetryHealth,
+  onToggleEngine,
 }) {
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur">
@@ -64,14 +64,16 @@ export default function Navbar({
 
         <div className="flex items-center gap-2.5">
           {backendStatus === "ready" && (
-            <span
-              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700"
-              title="PDF processing backend is online"
+            <button
+              type="button"
+              onClick={onToggleEngine}
+              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100"
+              title="Engine is ON — click to turn OFF"
             >
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              <span className="hidden sm:inline">Engine ready</span>
-              <span className="sm:hidden">Ready</span>
-            </span>
+              <Power className="h-3 w-3" />
+              <span className="hidden sm:inline">Engine ON</span>
+              <span className="sm:hidden">ON</span>
+            </button>
           )}
           {backendStatus === "waking" && (
             <span
@@ -86,18 +88,28 @@ export default function Navbar({
               </span>
             </span>
           )}
-          {backendStatus === "offline" && (
+          {backendStatus === "stopping" && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600"
+              title="Stopping backend container"
+            >
+              <span className="h-2 w-2 animate-pulse rounded-full bg-slate-400" />
+              <span>Stopping…</span>
+            </span>
+          )}
+          {(backendStatus === "stopped" || backendStatus === "offline") && (
             <div className="inline-flex items-center gap-1">
               <button
                 type="button"
-                onClick={onRetryHealth}
-                className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-100"
-                title="Wake backend and retry health check"
+                onClick={onToggleEngine}
+                className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 transition-colors hover:bg-red-100"
+                title="Engine is OFF — click to turn ON"
               >
-                <RefreshCw className="h-3 w-3" />
-                <span>Wake engine</span>
+                <Power className="h-3 w-3" />
+                <span className="hidden sm:inline">Engine OFF</span>
+                <span className="sm:hidden">OFF</span>
               </button>
-              {backendHealthUrl && (
+              {backendStatus === "offline" && backendHealthUrl && (
                 <a
                   href={backendHealthUrl}
                   target="_blank"

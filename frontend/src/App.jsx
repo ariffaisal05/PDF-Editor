@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Navbar from "./components/Navbar";
-import { API_BASE, logSession, wakeAndWaitForBackend } from "./lib/api";
+import { API_BASE, controlEngine, logSession, wakeAndWaitForBackend } from "./lib/api";
 import AdminPage from "./pages/AdminPage";
 import DateFillerPage from "./pages/DateFillerPage";
 import HomePage from "./pages/HomePage";
@@ -73,6 +73,26 @@ export default function App() {
     return () => wakeAbortRef.current?.abort();
   }, [runHealthCheck]);
 
+  const toggleEngine = useCallback(async () => {
+    if (backendStatus === "ready") {
+      if (!window.confirm("Turn off the PDF engine to save free hours? Active jobs will stop.")) {
+        return;
+      }
+      wakeAbortRef.current?.abort();
+      setBackendStatus("stopping");
+      const res = await controlEngine("stop");
+      setBackendStatus(res.ok ? "stopped" : "ready");
+      if (!res.ok && res.error) {
+        window.alert(res.error);
+      }
+      return;
+    }
+
+    if (backendStatus === "stopped" || backendStatus === "offline") {
+      runHealthCheck();
+    }
+  }, [backendStatus, runHealthCheck]);
+
   useEffect(() => {
     const onPopState = () => setActiveView(viewFromLocation());
     window.addEventListener("popstate", onPopState);
@@ -96,7 +116,7 @@ export default function App() {
         backendStatus={backendStatus}
         wakeSeconds={wakeSeconds}
         backendHealthUrl={`${API_BASE}/health`}
-        onRetryHealth={runHealthCheck}
+        onToggleEngine={toggleEngine}
       />
 
       <main className="flex-1">
