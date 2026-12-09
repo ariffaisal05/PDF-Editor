@@ -1,6 +1,7 @@
 import {
   BarChart3,
   CalendarDays,
+  ExternalLink,
   FileText,
   Layers,
   RefreshCw,
@@ -17,6 +18,8 @@ export default function Navbar({
   activeView,
   onNavigate,
   backendStatus,
+  wakeSeconds = 0,
+  backendHealthUrl,
   onRetryHealth,
 }) {
   return (
@@ -62,32 +65,51 @@ export default function Navbar({
         <div className="flex items-center gap-2.5">
           {backendStatus === "ready" && (
             <span
-              className="hidden items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 sm:inline-flex"
+              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700"
               title="PDF processing backend is online"
             >
               <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              Engine ready
+              <span className="hidden sm:inline">Engine ready</span>
+              <span className="sm:hidden">Ready</span>
             </span>
           )}
           {backendStatus === "waking" && (
             <span
-              className="hidden items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700 sm:inline-flex"
-              title="Waking up the free-tier backend server"
+              className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700"
+              title="Waking up the free-tier backend server (usually 60–90s)"
             >
               <span className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
-              Waking engine…
+              <span>
+                <span className="hidden sm:inline">Waking engine…</span>
+                <span className="sm:hidden">Waking…</span>
+                {wakeSeconds > 0 ? ` ${wakeSeconds}s` : ""}
+              </span>
             </span>
           )}
           {backendStatus === "offline" && (
-            <button
-              type="button"
-              onClick={onRetryHealth}
-              className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-100"
-              title="Retry backend health check"
-            >
-              <RefreshCw className="h-3 w-3" />
-              Engine offline
-            </button>
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={onRetryHealth}
+                className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-100"
+                title="Wake backend and retry health check"
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>Wake engine</span>
+              </button>
+              {backendHealthUrl && (
+                <a
+                  href={backendHealthUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900"
+                  title="Open backend wake page directly"
+                  aria-label="Open backend wake page directly"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
           )}
 
           <button

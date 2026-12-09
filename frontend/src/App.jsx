@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Navbar from "./components/Navbar";
-import { checkHealth, logSession } from "./lib/api";
+import { API_BASE, logSession, wakeAndWaitForBackend } from "./lib/api";
 import AdminPage from "./pages/AdminPage";
 import DateFillerPage from "./pages/DateFillerPage";
 import HomePage from "./pages/HomePage";
@@ -31,25 +31,46 @@ function viewFromLocation() {
 export default function App() {
   const [activeView, setActiveView] = useState(viewFromLocation);
   const [backendStatus, setBackendStatus] = useState("waking");
+  const [wakeSeconds, setWakeSeconds] = useState(0);
+  const wakeAbortRef = useRef(null);
 
   const runHealthCheck = useCallback(() => {
+    wakeAbortRef.current?.abort();
+    const controller = new AbortController();
+    wakeAbortRef.current = controller;
+
     setBackendStatus("waking");
-    checkHealth()
-      .then(() => setBackendStatus("ready"))
-      .catch(() => setBackendStatus("offline"));
+    setWakeSeconds(0);
+
+    wakeAndWaitForBackend({
+      signal: controller.signal,
+      onProgress: (seconds) => {
+        if (!controller.signal.aborted) {
+          setWakeSeconds(seconds);
+        }
+      },
+    }).then((ready) => {
+      if (controller.signal.aborted) return;
+      if (ready) {
+        setBackendStatus("ready");
+        try {
+          const key = "pdf_editor_session_logged";
+          if (!sessionStorage.getItem(key)) {
+            sessionStorage.setItem(key, "1");
+            logSession();
+          }
+        } catch {
+          logSession();
+        }
+      } else {
+        setBackendStatus("offline");
+      }
+    });
   }, []);
 
   useEffect(() => {
     runHealthCheck();
-    try {
-      const key = "pdf_editor_session_logged";
-      if (!sessionStorage.getItem(key)) {
-        sessionStorage.setItem(key, "1");
-        logSession();
-      }
-    } catch {
-      logSession();
-    }
+    return () => wakeAbortRef.current?.abort();
   }, [runHealthCheck]);
 
   useEffect(() => {
@@ -73,6 +94,8 @@ export default function App() {
         activeView={activeView}
         onNavigate={navigate}
         backendStatus={backendStatus}
+        wakeSeconds={wakeSeconds}
+        backendHealthUrl={`${API_BASE}/health`}
         onRetryHealth={runHealthCheck}
       />
 

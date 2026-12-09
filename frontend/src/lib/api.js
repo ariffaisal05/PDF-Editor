@@ -1,4 +1,4 @@
-const API_BASE = (
+export const API_BASE = (
   import.meta.env.VITE_API_URL || "http://localhost:7860"
 ).replace(/\/+$/, "");
 
@@ -49,7 +49,7 @@ async function apiFetch(path, options = {}) {
     response = await fetch(`${API_BASE}${path}`, options);
   } catch {
     throw new Error(
-      "Could not reach the PDF backend. If hosted on Render's free tier, it may be waking up (30–50s)—wait a moment and try again."
+      "Could not reach the PDF backend. If the free-tier server is sleeping, wait ~60–90s while it wakes up and try again."
     );
   }
 
@@ -61,20 +61,71 @@ async function apiFetch(path, options = {}) {
   return response;
 }
 
-export async function checkHealth() {
+export async function checkHealth(outerSignal) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 65000);
+  const onAbort = () => controller.abort();
+  if (outerSignal) {
+    if (outerSignal.aborted) return false;
+    outerSignal.addEventListener("abort", onAbort, { once: true });
+  }
+  const timer = setTimeout(() => controller.abort(), 10000);
   try {
     const response = await fetch(`${API_BASE}/health`, {
+      cache: "no-store",
       signal: controller.signal,
     });
-    if (!response.ok) {
-      throw new Error("Health check failed");
-    }
-    return await response.json();
+    if (!response.ok) return false;
+    const data = await response.json();
+    return data?.status === "ok";
+  } catch {
+    return false;
   } finally {
     clearTimeout(timer);
+    if (outerSignal) {
+      outerSignal.removeEventListener("abort", onAbort);
+    }
   }
+}
+
+function waitWithSignal(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+  });
+}
+
+export async function wakeAndWaitForBackend({
+  maxWaitMs = 120000,
+  intervalMs = 4000,
+  onProgress,
+  signal,
+} = {}) {
+  const startedAt = Date.now();
+  while (!signal?.aborted) {
+    const ok = await checkHealth(signal);
+    if (signal?.aborted) return false;
+    if (ok) return true;
+
+    const elapsedMs = Date.now() - startedAt;
+    if (elapsedMs >= maxWaitMs) return false;
+
+    onProgress?.(Math.floor(elapsedMs / 1000));
+    await waitWithSignal(intervalMs, signal);
+  }
+  return false;
 }
 
 export async function logSession() {
