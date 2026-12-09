@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 
 const NAV_ITEMS = [
-  { id: "date-filler", label: "Date Filler", icon: CalendarDays },
+  { id: "date-filler", label: "BAR Date Filler", icon: CalendarDays },
   { id: "merge", label: "Merge PDF", icon: Layers },
   { id: "split", label: "Split PDF", icon: Scissors },
 ];
@@ -32,7 +32,7 @@ export default function Navbar({
               <FileText className="h-5 w-5" />
             </span>
             <span className="text-lg font-extrabold tracking-tight text-slate-900">
-              PDF<span className="text-brand">Editor</span>
+              OpsBM <span className="text-brand">PDF</span>
             </span>
           </button>
 

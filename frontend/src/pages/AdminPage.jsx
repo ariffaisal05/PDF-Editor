@@ -243,7 +243,7 @@ function TimelineChart({ timeline }) {
   );
 }
 
-export default function AdminPage() {
+export default function AdminPage({ onExit }) {
   const [password, setPassword] = useState("");
   const [unlockedPassword, setUnlockedPassword] = useState("");
   const [days, setDays] = useState(7);
@@ -275,11 +275,12 @@ export default function AdminPage() {
     loadDashboard(password, days);
   }
 
-  function handleSignOut() {
+  function handleExit() {
     setUnlockedPassword("");
     setPassword("");
     setData(null);
     setError("");
+    onExit?.();
   }
 
   if (!unlockedPassword || !data) {
@@ -334,6 +335,16 @@ export default function AdminPage() {
               <span>Unlock analytics</span>
             )}
           </button>
+
+          {onExit && (
+            <button
+              type="button"
+              onClick={handleExit}
+              className="mt-3 w-full rounded-xl py-2 text-center text-xs font-semibold text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+            >
+              ← Back to home
+            </button>
+          )}
         </form>
       </div>
     );
@@ -349,7 +360,7 @@ export default function AdminPage() {
             Usage Analytics
           </h1>
           <p className="mt-1 text-xs text-slate-500">
-            Jobs by tool: date filler {m.operations.date_filler} · merge{" "}
+            Jobs by tool: BAR date filler {m.operations.date_filler} · merge{" "}
             {m.operations.merge} · split {m.operations.split}
           </p>
         </div>
@@ -387,11 +398,11 @@ export default function AdminPage() {
 
           <button
             type="button"
-            onClick={handleSignOut}
+            onClick={handleExit}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             <LogOut className="h-3.5 w-3.5" />
-            Lock
+            Exit
           </button>
         </div>
       </div>

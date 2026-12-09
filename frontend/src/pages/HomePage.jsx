@@ -10,7 +10,7 @@ import {
 const TOOLS = [
   {
     id: "date-filler",
-    title: "PDF Date Filler",
+    title: "BAR Date Filler",
     description:
       "Detect Indonesian ('Hari ini', 'tanggal') or English ('Today') date labels, insert updated dates, and clean interactive elements while keeping signatures visible.",
     icon: CalendarDays,
@@ -42,14 +42,14 @@ export default function HomePage({ onNavigate }) {
     <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 sm:py-14">
       <div className="mx-auto max-w-2xl text-center">
         <span className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-brand-soft px-3 py-1 text-xs font-semibold text-brand">
-          Fast, simple PDF workspace
+          Ops BM · PDF Workspace
         </span>
         <h1 className="mt-4 text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
-          Every PDF tool you need in one place
+          BAR Edit Tools — and More for Every PDF
         </h1>
         <p className="mt-3 text-base text-slate-600">
-          Fill document dates automatically—including scanned PDFs—or merge and split
-          your files in seconds.
+          Fill BAR dates automatically (text &amp; scanned OCR), or merge and split any PDF
+          in seconds.
         </p>
       </div>
 
@@ -116,7 +116,7 @@ export default function HomePage({ onNavigate }) {
               Signature-Safe Cleanup
             </h3>
             <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
-              Date Filler flattens visible signatures and QR stamps before removing
+              BAR Date Filler flattens visible signatures and QR stamps before removing
               interactive form fields, annotations, and links.
             </p>
           </div>

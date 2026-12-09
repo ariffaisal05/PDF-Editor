@@ -141,11 +141,14 @@ export async function mergePdfs(files) {
   return response.json();
 }
 
-export async function splitPdf(file, mode, rangesText = "") {
+export async function splitPdf(file, mode, rangesText = "", pageGroups = null) {
   const formData = new FormData();
   formData.append("file", file, file.name);
   formData.append("mode", mode);
   formData.append("ranges_text", rangesText);
+  if (mode === "groups" && pageGroups) {
+    formData.append("groups_json", JSON.stringify(pageGroups));
+  }
   formData.append("session_id", getSessionId());
   const response = await apiFetch("/api/split", {
     method: "POST",

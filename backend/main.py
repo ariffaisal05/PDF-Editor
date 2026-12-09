@@ -1,6 +1,7 @@
 """FastAPI backend for PDF Editor, wrapping the existing PyMuPDF/Tesseract engine."""
 
 import base64
+import json
 import os
 import tempfile
 import time
@@ -261,11 +262,37 @@ async def merge(
         raise HTTPException(status_code=400, detail=f"Could not merge these PDFs: {error}")
 
 
+def _split_pdf_by_groups(raw_bytes, page_groups):
+    """Build one output PDF per explicit 1-based page list (preserving order)."""
+    source = _open_pdf_checked(raw_bytes)
+    outputs = []
+    try:
+        for group in page_groups:
+            output = pymupdf.open()
+            try:
+                for page_num in group:
+                    output.insert_pdf(
+                        source,
+                        from_page=page_num - 1,
+                        to_page=page_num - 1,
+                        links=True,
+                        annots=True,
+                        widgets=True,
+                    )
+                outputs.append(output.tobytes(deflate=True, garbage=3))
+            finally:
+                output.close()
+        return outputs
+    finally:
+        source.close()
+
+
 @app.post("/api/split")
 async def split(
     file: UploadFile = File(...),
     mode: str = Form("all"),
     ranges_text: str = Form(""),
+    groups_json: str = Form(""),
     session_id: str = Form(""),
 ):
     raw_bytes = await file.read()
@@ -283,26 +310,63 @@ async def split(
 
     started_at = time.perf_counter()
     try:
-        if mode == "all":
-            page_ranges = [(page, page) for page in range(1, page_count + 1)]
-        elif mode == "ranges":
-            page_ranges = parse_page_ranges(ranges_text, page_count)
-        else:
-            raise ValueError("Split mode must be 'all' or 'ranges'.")
-
-        output_blobs = split_pdf(raw_bytes, page_ranges)
         source_name = file.filename or "document.pdf"
         stem = os.path.splitext(os.path.basename(source_name))[0] or "document"
-
         outputs = []
-        for (start, end), blob in zip(page_ranges, output_blobs):
-            label = f"page_{start}" if start == end else f"pages_{start}-{end}"
-            outputs.append({
-                "filename": f"{stem}_{label}.pdf",
-                "range_label": f"Page {start}" if start == end else f"Pages {start}-{end}",
-                "page_count": end - start + 1,
-                "pdf_base64": base64.b64encode(blob).decode("ascii"),
-            })
+
+        if mode == "groups":
+            try:
+                page_groups = json.loads(groups_json)
+            except ValueError:
+                raise ValueError("Invalid split groups payload.")
+            if not isinstance(page_groups, list) or not page_groups:
+                raise ValueError("Specify at least one split part.")
+
+            validated_groups = []
+            for group in page_groups:
+                if not isinstance(group, list) or not group:
+                    raise ValueError("Each split part must contain at least one page.")
+                clean_group = []
+                for page_num in group:
+                    if isinstance(page_num, bool) or not isinstance(page_num, int):
+                        raise ValueError("Page numbers must be integers.")
+                    if page_num < 1 or page_num > page_count:
+                        raise ValueError(f"Pages must be between 1 and {page_count}.")
+                    clean_group.append(page_num)
+                validated_groups.append(clean_group)
+
+            output_blobs = _split_pdf_by_groups(raw_bytes, validated_groups)
+            for idx, (group, blob) in enumerate(zip(validated_groups, output_blobs), start=1):
+                if len(group) == 1:
+                    range_label = f"Page {group[0]}"
+                elif group == list(range(group[0], group[-1] + 1)):
+                    range_label = f"Pages {group[0]}-{group[-1]}"
+                else:
+                    range_label = "Pages " + ", ".join(str(p) for p in group)
+
+                outputs.append({
+                    "filename": f"{stem}_part_{idx}.pdf",
+                    "range_label": range_label,
+                    "page_count": len(group),
+                    "pdf_base64": base64.b64encode(blob).decode("ascii"),
+                })
+        else:
+            if mode == "all":
+                page_ranges = [(page, page) for page in range(1, page_count + 1)]
+            elif mode == "ranges":
+                page_ranges = parse_page_ranges(ranges_text, page_count)
+            else:
+                raise ValueError("Split mode must be 'all', 'ranges', or 'groups'.")
+
+            output_blobs = split_pdf(raw_bytes, page_ranges)
+            for (start, end), blob in zip(page_ranges, output_blobs):
+                label = f"page_{start}" if start == end else f"pages_{start}-{end}"
+                outputs.append({
+                    "filename": f"{stem}_{label}.pdf",
+                    "range_label": f"Page {start}" if start == end else f"Pages {start}-{end}",
+                    "page_count": end - start + 1,
+                    "pdf_base64": base64.b64encode(blob).decode("ascii"),
+                })
 
         if analytics_client.ready() and _is_valid_uuid(session_id):
             analytics_client.log_operation(

@@ -206,7 +206,7 @@ def get_dashboard_summary(days):
     operations = Counter(job.get("operation", "date_filler") for job in jobs)
 
     tool_names = {
-        "date_filler": "Date filler",
+        "date_filler": "BAR Date Filler",
         "merge": "Merge",
         "split": "Split",
     }
