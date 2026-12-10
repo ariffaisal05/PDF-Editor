@@ -22,15 +22,16 @@ import {
   formatFileSize,
 } from "../lib/pdfDownload";
 
-function computeParts(pageOrder, splitAfter) {
+function computeParts(pageOrder, splitAfterPages) {
   if (!pageOrder.length) return [];
-  if (!splitAfter.length) {
+  const cuts = pageOrder
+    .slice(0, -1)
+    .map((page, idx) => (splitAfterPages.includes(page) ? idx : -1))
+    .filter((idx) => idx >= 0);
+
+  if (!cuts.length) {
     return pageOrder.map((page) => [page]);
   }
-  const cuts = [...splitAfter]
-    .filter((idx) => idx >= 0 && idx < pageOrder.length - 1)
-    .sort((a, b) => a - b);
-
   const parts = [];
   let start = 0;
   for (const cutIdx of cuts) {
@@ -56,7 +57,7 @@ export default function SplitPage() {
 
   const [mode, setMode] = useState("visual");
   const [pageOrder, setPageOrder] = useState([]);
-  const [splitAfter, setSplitAfter] = useState([]);
+  const [splitAfterPages, setSplitAfterPages] = useState([]);
   const [dragIdx, setDragIdx] = useState(null);
   const [dragOverIdx, setDragOverIdx] = useState(null);
   const [rangesText, setRangesText] = useState("");
@@ -75,8 +76,8 @@ export default function SplitPage() {
   }, [thumbnails]);
 
   const parts = useMemo(
-    () => computeParts(pageOrder, splitAfter),
-    [pageOrder, splitAfter]
+    () => computeParts(pageOrder, splitAfterPages),
+    [pageOrder, splitAfterPages]
   );
 
   const slotPartInfo = useMemo(() => {
@@ -101,7 +102,7 @@ export default function SplitPage() {
     setThumbnails([]);
     setPageCount(0);
     setPageOrder([]);
-    setSplitAfter([]);
+    setSplitAfterPages([]);
 
     try {
       const info = await inspectPdf(picked, 60);
@@ -122,7 +123,7 @@ export default function SplitPage() {
     setPageCount(0);
     setThumbnails([]);
     setPageOrder([]);
-    setSplitAfter([]);
+    setSplitAfterPages([]);
     setRangesText("");
     setOutputs(null);
     setError("");
@@ -131,7 +132,7 @@ export default function SplitPage() {
 
   function resetVisualOrderAndSplits() {
     setPageOrder(Array.from({ length: pageCount }, (_, i) => i + 1));
-    setSplitAfter([]);
+    setSplitAfterPages([]);
     setError("");
   }
 
@@ -145,19 +146,21 @@ export default function SplitPage() {
     ) {
       return;
     }
-    setPageOrder((prev) => {
-      const copy = [...prev];
-      const [moved] = copy.splice(fromIdx, 1);
-      copy.splice(toIdx, 0, moved);
-      return copy;
-    });
+    const nextOrder = [...pageOrder];
+    const [moved] = nextOrder.splice(fromIdx, 1);
+    nextOrder.splice(toIdx, 0, moved);
+    setPageOrder(nextOrder);
+
+    // A page moved to the final slot has no following page to split before.
+    const lastPage = nextOrder[nextOrder.length - 1];
+    setSplitAfterPages((prev) => prev.filter((page) => page !== lastPage));
   }
 
-  function toggleSplitAfter(slotIdx) {
-    setSplitAfter((prev) =>
-      prev.includes(slotIdx)
-        ? prev.filter((idx) => idx !== slotIdx)
-        : [...prev, slotIdx].sort((a, b) => a - b)
+  function toggleSplitAfter(origPage) {
+    setSplitAfterPages((prev) =>
+      prev.includes(origPage)
+        ? prev.filter((page) => page !== origPage)
+        : [...prev, origPage]
     );
   }
 
@@ -412,7 +415,7 @@ export default function SplitPage() {
                       partNumber: 1,
                       isPartStart: true,
                     };
-                    const isSplitActive = splitAfter.includes(slotIdx);
+                    const isSplitActive = splitAfterPages.includes(origPage);
                     const isDropTarget =
                       dragOverIdx === slotIdx && dragIdx !== null && dragIdx !== slotIdx;
                     const thumbUrl = thumbnailMap[origPage];
@@ -554,7 +557,7 @@ export default function SplitPage() {
                             />
                             <button
                               type="button"
-                              onClick={() => toggleSplitAfter(slotIdx)}
+                              onClick={() => toggleSplitAfter(origPage)}
                               title={
                                 isSplitActive
                                   ? "Remove this split"

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
 import Navbar from "./components/Navbar";
 import { API_BASE, controlEngine, logSession, wakeAndWaitForBackend } from "./lib/api";
 import AdminPage from "./pages/AdminPage";
@@ -32,7 +33,31 @@ export default function App() {
   const [activeView, setActiveView] = useState(viewFromLocation);
   const [backendStatus, setBackendStatus] = useState("waking");
   const [wakeSeconds, setWakeSeconds] = useState(0);
+  const [toast, setToast] = useState(null);
   const wakeAbortRef = useRef(null);
+  const toastTimerRef = useRef(null);
+
+  const showToast = useCallback((nextToast, autoHideMs = 0) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(nextToast);
+    if (autoHideMs > 0) {
+      toastTimerRef.current = setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, autoHideMs);
+    }
+  }, []);
+
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+  }, []);
 
   const runHealthCheck = useCallback(() => {
     wakeAbortRef.current?.abort();
@@ -44,6 +69,17 @@ export default function App() {
 
     wakeAndWaitForBackend({
       signal: controller.signal,
+      onWakeStart: () => {
+        if (!controller.signal.aborted) {
+          showToast({
+            avatar: "/avatars/avatar-3.png",
+            title: "Hi there!",
+            message:
+              "Please wait a moment while the engine wakes up before using the tools.",
+            tone: "amber",
+          });
+        }
+      },
       onProgress: (seconds) => {
         if (!controller.signal.aborted) {
           setWakeSeconds(seconds);
@@ -53,6 +89,15 @@ export default function App() {
       if (controller.signal.aborted) return;
       if (ready) {
         setBackendStatus("ready");
+        showToast(
+          {
+            avatar: "/avatars/avatar-4.png",
+            title: "Engine is ON!",
+            message: "You're all set—start using the tools right away.",
+            tone: "emerald",
+          },
+          6000
+        );
         try {
           const key = "pdf_editor_session_logged";
           if (!sessionStorage.getItem(key)) {
@@ -66,11 +111,14 @@ export default function App() {
         setBackendStatus("offline");
       }
     });
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     runHealthCheck();
-    return () => wakeAbortRef.current?.abort();
+    return () => {
+      wakeAbortRef.current?.abort();
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
   }, [runHealthCheck]);
 
   const toggleEngine = useCallback(async () => {
@@ -81,9 +129,20 @@ export default function App() {
       wakeAbortRef.current?.abort();
       setBackendStatus("stopping");
       const res = await controlEngine("stop");
-      setBackendStatus(res.ok ? "stopped" : "ready");
-      if (!res.ok && res.error) {
-        window.alert(res.error);
+      if (res.ok) {
+        setBackendStatus("stopped");
+        showToast(
+          {
+            avatar: "/avatars/avatar-2.png",
+            title: "Engine is OFF!",
+            message: "Click the Engine OFF button anytime to turn it back on.",
+            tone: "slate",
+          },
+          6000
+        );
+      } else {
+        setBackendStatus("ready");
+        if (res.error) window.alert(res.error);
       }
       return;
     }
@@ -91,7 +150,7 @@ export default function App() {
     if (backendStatus === "stopped" || backendStatus === "offline") {
       runHealthCheck();
     }
-  }, [backendStatus, runHealthCheck]);
+  }, [backendStatus, runHealthCheck, showToast]);
 
   useEffect(() => {
     const onPopState = () => setActiveView(viewFromLocation());
@@ -119,20 +178,64 @@ export default function App() {
         onToggleEngine={toggleEngine}
       />
 
+      {toast && (
+        <div
+          role="status"
+          className={`fixed right-4 top-[72px] z-40 flex w-[calc(100vw-2rem)] max-w-sm items-center gap-3 rounded-2xl border bg-white/95 p-3 shadow-xl backdrop-blur ${
+            toast.tone === "emerald"
+              ? "border-emerald-200"
+              : toast.tone === "amber"
+                ? "border-amber-200"
+                : "border-slate-200"
+          }`}
+        >
+          <img
+            src={toast.avatar}
+            alt=""
+            className="h-14 w-14 shrink-0 object-contain"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-extrabold text-slate-900">{toast.title}</p>
+            <p className="mt-0.5 text-xs leading-snug text-slate-600">{toast.message}</p>
+          </div>
+          <button
+            type="button"
+            onClick={dismissToast}
+            className="self-start rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            aria-label="Dismiss notification"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       <main className="flex-1">
         {activeView === "home" && <HomePage onNavigate={navigate} />}
-        {activeView === "date-filler" && <DateFillerPage />}
-        {activeView === "merge" && <MergePage />}
-        {activeView === "split" && <SplitPage />}
+        <div className={activeView === "date-filler" ? "" : "hidden"}>
+          <DateFillerPage />
+        </div>
+        <div className={activeView === "merge" ? "" : "hidden"}>
+          <MergePage />
+        </div>
+        <div className={activeView === "split" ? "" : "hidden"}>
+          <SplitPage />
+        </div>
         {activeView === "admin" && <AdminPage onExit={() => navigate("home")} />}
       </main>
 
       <footer className="border-t border-slate-200/80 bg-white py-5">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 text-xs text-slate-500 sm:flex-row sm:px-6">
-          <p>
-            <span className="font-semibold text-slate-700">OpsBM PDF</span> · Built by{" "}
-            <span className="font-semibold text-slate-800">M. Arif Faisal</span>
-          </p>
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/avatars/avatar-1.png"
+              alt="M. Arif Faisal"
+              className="h-9 w-9 shrink-0 object-contain"
+            />
+            <p>
+              <span className="font-semibold text-slate-700">OpsBM PDF</span> · Built by{" "}
+              <span className="font-semibold text-slate-800">M. Arif Faisal</span>
+            </p>
+          </div>
           <div className="flex items-center gap-4">
             <a
               href="https://www.linkedin.com/in/mariff/"

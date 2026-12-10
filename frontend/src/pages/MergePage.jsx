@@ -10,7 +10,9 @@ import {
   Loader2,
   Plus,
   RotateCcw,
+  Scissors,
   Trash2,
+  ZoomIn,
 } from "lucide-react";
 import Dropzone from "../components/Dropzone";
 import PdfPreviewModal from "../components/PdfPreviewModal";
@@ -21,59 +23,84 @@ import {
   formatFileSize,
 } from "../lib/pdfDownload";
 
-let nextEntryId = 1;
+let nextUid = 1;
 
 export default function MergePage() {
   const addMoreRef = useRef(null);
-  const [entries, setEntries] = useState([]);
+  const [sourceFiles, setSourceFiles] = useState({});
+  const [items, setItems] = useState([]);
   const [dragIndex, setDragIndex] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
   const [merging, setMerging] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
-  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewState, setPreviewState] = useState(null);
 
   async function addFiles(incoming) {
     setError("");
     setResult(null);
 
-    const newEntries = incoming.map((file) => ({
-      id: `merge-${nextEntryId++}`,
-      file,
-      pageCount: null,
-      thumbnailUrl: null,
-      inspectError: "",
-      loadingThumb: true,
-    }));
+    const addedSources = {};
+    const newItems = incoming.map((file) => {
+      const fileId = `src-${nextUid++}`;
+      addedSources[fileId] = {
+        id: fileId,
+        file,
+        pageCount: null,
+        thumbnails: null,
+      };
+      return {
+        id: `item-${nextUid++}`,
+        fileId,
+        filename: file.name,
+        fileSize: file.size,
+        page: null,
+        pageCount: null,
+        thumbnailUrl: null,
+        loadingThumb: true,
+        expanding: false,
+        inspectError: "",
+      };
+    });
 
-    setEntries((prev) => [...prev, ...newEntries]);
+    setSourceFiles((prev) => ({ ...prev, ...addedSources }));
+    setItems((prev) => [...prev, ...newItems]);
 
     await Promise.all(
-      newEntries.map(async (entry) => {
+      newItems.map(async (item) => {
+        const file = addedSources[item.fileId].file;
         try {
-          const info = await inspectPdf(entry.file, 1);
-          setEntries((prev) =>
-            prev.map((item) =>
-              item.id === entry.id
+          const info = await inspectPdf(file, 1);
+          const thumbUrl = info.thumbnails?.[0]?.data_url || null;
+          setSourceFiles((prev) => ({
+            ...prev,
+            [item.fileId]: {
+              ...prev[item.fileId],
+              pageCount: info.page_count,
+            },
+          }));
+          setItems((prev) =>
+            prev.map((entry) =>
+              entry.id === item.id
                 ? {
-                    ...item,
+                    ...entry,
                     pageCount: info.page_count,
-                    thumbnailUrl: info.thumbnails?.[0]?.data_url || null,
+                    thumbnailUrl: thumbUrl,
                     loadingThumb: false,
                   }
-                : item
+                : entry
             )
           );
         } catch (err) {
-          setEntries((prev) =>
-            prev.map((item) =>
-              item.id === entry.id
+          setItems((prev) =>
+            prev.map((entry) =>
+              entry.id === item.id
                 ? {
-                    ...item,
+                    ...entry,
                     inspectError: err.message || "Unreadable PDF",
                     loadingThumb: false,
                   }
-                : item
+                : entry
             )
           );
         }
@@ -81,15 +108,83 @@ export default function MergePage() {
     );
   }
 
-  function moveEntry(fromIndex, toIndex) {
+  async function expandFileItem(targetItem) {
+    const source = sourceFiles[targetItem.fileId];
+    if (!source || targetItem.expanding || !targetItem.pageCount) return;
+
+    setError("");
+    setItems((prev) =>
+      prev.map((entry) =>
+        entry.id === targetItem.id ? { ...entry, expanding: true } : entry
+      )
+    );
+
+    try {
+      let thumbs = source.thumbnails;
+      if (!thumbs) {
+        const info = await inspectPdf(source.file, 60);
+        thumbs = info.thumbnails || [];
+        setSourceFiles((prev) => ({
+          ...prev,
+          [targetItem.fileId]: {
+            ...prev[targetItem.fileId],
+            thumbnails: thumbs,
+            pageCount: info.page_count,
+          },
+        }));
+      }
+
+      const thumbMap = {};
+      for (const t of thumbs) {
+        thumbMap[t.page] = t.data_url;
+      }
+
+      const expandedPages = Array.from(
+        { length: targetItem.pageCount },
+        (_, idx) => {
+          const pageNum = idx + 1;
+          return {
+            id: `item-${nextUid++}`,
+            fileId: targetItem.fileId,
+            filename: targetItem.filename,
+            fileSize: targetItem.fileSize,
+            page: pageNum,
+            pageCount: targetItem.pageCount,
+            thumbnailUrl: thumbMap[pageNum] || null,
+            loadingThumb: false,
+            expanding: false,
+            inspectError: "",
+          };
+        }
+      );
+
+      setItems((prev) => {
+        const index = prev.findIndex((entry) => entry.id === targetItem.id);
+        if (index === -1) return prev;
+        const next = [...prev];
+        next.splice(index, 1, ...expandedPages);
+        return next;
+      });
+      setResult(null);
+    } catch (err) {
+      setError(err.message || "Could not expand pages for this PDF.");
+      setItems((prev) =>
+        prev.map((entry) =>
+          entry.id === targetItem.id ? { ...entry, expanding: false } : entry
+        )
+      );
+    }
+  }
+
+  function moveItem(fromIndex, toIndex) {
     if (
       fromIndex === toIndex ||
       toIndex < 0 ||
-      toIndex >= entries.length
+      toIndex >= items.length
     ) {
       return;
     }
-    setEntries((prev) => {
+    setItems((prev) => {
       const copy = [...prev];
       const [moved] = copy.splice(fromIndex, 1);
       copy.splice(toIndex, 0, moved);
@@ -98,24 +193,46 @@ export default function MergePage() {
     setResult(null);
   }
 
-  function removeEntry(id) {
-    setEntries((prev) => prev.filter((item) => item.id !== id));
+  function removeItem(id) {
+    setItems((prev) => prev.filter((entry) => entry.id !== id));
     setResult(null);
   }
 
   function resetAll() {
-    setEntries([]);
+    setSourceFiles({});
+    setItems([]);
     setResult(null);
     setError("");
-    setPreviewOpen(false);
+    setPreviewState(null);
   }
 
+  const hasExpandedPages = items.some((entry) => entry.page !== null);
+  const canMerge = items.length >= 2 || (items.length >= 1 && hasExpandedPages);
+
   async function handleMerge() {
-    if (entries.length < 2 || merging) return;
+    if (!canMerge || merging) return;
     setMerging(true);
     setError("");
+
     try {
-      const response = await mergePdfs(entries.map((entry) => entry.file));
+      const fileIndexById = new Map();
+      const referencedFiles = [];
+      const plan = [];
+
+      for (const entry of items) {
+        const source = sourceFiles[entry.fileId];
+        if (!source) continue;
+        if (!fileIndexById.has(entry.fileId)) {
+          fileIndexById.set(entry.fileId, referencedFiles.length);
+          referencedFiles.push(source.file);
+        }
+        plan.push({
+          file_index: fileIndexById.get(entry.fileId),
+          page: entry.page,
+        });
+      }
+
+      const response = await mergePdfs(referencedFiles, plan);
       setResult(response);
     } catch (err) {
       setError(err.message || "Could not merge PDFs.");
@@ -124,8 +241,8 @@ export default function MergePage() {
     }
   }
 
-  const totalKnownPages = entries.reduce(
-    (sum, entry) => sum + (entry.pageCount || 0),
+  const totalKnownPages = items.reduce(
+    (sum, entry) => sum + (entry.page !== null ? 1 : entry.pageCount || 0),
     0
   );
 
@@ -137,10 +254,11 @@ export default function MergePage() {
             Merge PDF
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Combine multiple PDFs in any order. Drag cards to rearrange them before merging.
+            Combine PDFs in any order. Click the scissors on a multi-page PDF to expand its pages
+            and insert another PDF in the middle.
           </p>
         </div>
-        {entries.length > 0 && (
+        {items.length > 0 && (
           <button
             type="button"
             onClick={resetAll}
@@ -152,11 +270,11 @@ export default function MergePage() {
         )}
       </div>
 
-      {entries.length === 0 ? (
+      {items.length === 0 ? (
         <Dropzone
           multiple
           buttonLabel="Select PDF files"
-          helperText="or drop at least two PDFs here to merge"
+          helperText="or drop PDFs here to merge"
           onFilesSelected={addFiles}
         />
       ) : result ? (
@@ -182,7 +300,15 @@ export default function MergePage() {
             </button>
             <button
               type="button"
-              onClick={() => setPreviewOpen(true)}
+              onClick={() =>
+                setPreviewState({
+                  filename: result.filename,
+                  blob: base64ToBlob(result.pdf_base64),
+                  pageCount: result.page_count,
+                  initialPage: 1,
+                  base64: result.pdf_base64,
+                })
+              }
               className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
             >
               <Eye className="h-4 w-4" />
@@ -217,97 +343,175 @@ export default function MergePage() {
             />
 
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-              {entries.map((entry, idx) => (
-                <div
-                  key={entry.id}
-                  draggable
-                  onDragStart={() => setDragIndex(idx)}
-                  onDragOver={(event) => {
-                    event.preventDefault();
-                    setDragOverIndex(idx);
-                  }}
-                  onDragLeave={() => setDragOverIndex(null)}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    if (dragIndex !== null) {
-                      moveEntry(dragIndex, idx);
-                    }
-                    setDragIndex(null);
-                    setDragOverIndex(null);
-                  }}
-                  onDragEnd={() => {
-                    setDragIndex(null);
-                    setDragOverIndex(null);
-                  }}
-                  className={`group relative flex cursor-grab flex-col rounded-xl border bg-slate-50/70 p-3 transition-all active:cursor-grabbing ${
-                    dragOverIndex === idx && dragIndex !== idx
-                      ? "border-brand ring-2 ring-brand/25"
-                      : "border-slate-200 hover:border-slate-300 hover:shadow-sm"
-                  }`}
-                >
-                  <div className="mb-2 flex items-center justify-between gap-1">
-                    <span className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white">
-                      <GripVertical className="h-3 w-3 opacity-70" />
-                      #{idx + 1}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => removeEntry(entry.id)}
-                      className="rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                      aria-label={`Remove ${entry.file.name}`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+              {items.map((item, idx) => {
+                const canExpand =
+                  item.page === null &&
+                  item.pageCount > 1 &&
+                  item.pageCount <= 60;
+                const isDropTarget =
+                  dragOverIndex === idx && dragIndex !== null && dragIndex !== idx;
 
-                  <div className="flex aspect-[3/4] items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white">
-                    {entry.loadingThumb ? (
-                      <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
-                    ) : entry.thumbnailUrl ? (
-                      <img
-                        src={entry.thumbnailUrl}
-                        alt={entry.file.name}
-                        className="h-full w-full object-contain"
-                      />
-                    ) : (
-                      <FileText className="h-8 w-8 text-slate-300" />
-                    )}
-                  </div>
-
-                  <p
-                    className="mt-2.5 truncate text-xs font-semibold text-slate-900"
-                    title={entry.file.name}
+                return (
+                  <div
+                    key={item.id}
+                    draggable
+                    onDragStart={(event) => {
+                      setDragIndex(idx);
+                      event.dataTransfer.effectAllowed = "move";
+                    }}
+                    onDragOver={(event) => {
+                      event.preventDefault();
+                      if (dragOverIndex !== idx) {
+                        setDragOverIndex(idx);
+                      }
+                    }}
+                    onDragLeave={(event) => {
+                      if (!event.currentTarget.contains(event.relatedTarget)) {
+                        setDragOverIndex(null);
+                      }
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      if (dragIndex !== null) {
+                        moveItem(dragIndex, idx);
+                      }
+                      setDragIndex(null);
+                      setDragOverIndex(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragIndex(null);
+                      setDragOverIndex(null);
+                    }}
+                    className={`group relative flex cursor-grab flex-col rounded-xl border bg-slate-50/70 p-3 transition-all active:cursor-grabbing ${
+                      dragIndex === idx
+                        ? "opacity-45 ring-2 ring-slate-400"
+                        : "border-slate-200 hover:border-slate-300 hover:shadow-sm"
+                    }`}
                   >
-                    {entry.file.name}
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    {entry.inspectError
-                      ? entry.inspectError
-                      : `${entry.pageCount ?? "?"} page(s) · ${formatFileSize(entry.file.size)}`}
-                  </p>
+                    {isDropTarget && (
+                      <div className="absolute inset-0 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-brand bg-brand-soft/90 p-2 text-center">
+                        <span className="text-xs font-bold text-brand">Drop here</span>
+                      </div>
+                    )}
 
-                  <div className="mt-2 flex items-center justify-between gap-1 border-t border-slate-200/70 pt-2">
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => moveEntry(idx, idx - 1)}
-                      className="inline-flex flex-1 items-center justify-center rounded-md bg-white py-1 text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100 disabled:opacity-35"
-                      aria-label="Move earlier"
+                    <div className="mb-2 flex items-center justify-between gap-1">
+                      <span className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white">
+                        <GripVertical className="h-3 w-3 opacity-70" />
+                        #{idx + 1}
+                      </span>
+
+                      <div className="flex items-center gap-1">
+                        {item.page !== null ? (
+                          <span className="rounded-md bg-brand-soft px-1.5 py-0.5 text-[10px] font-bold text-brand">
+                            Page {item.page}
+                          </span>
+                        ) : (
+                          item.pageCount > 1 && (
+                            <span className="rounded-md bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                              {item.pageCount} pages
+                            </span>
+                          )
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => removeItem(item.id)}
+                          className="rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          aria-label={`Remove ${item.filename}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="relative flex aspect-[3/4] items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white">
+                      {item.loadingThumb || item.expanding ? (
+                        <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
+                      ) : item.thumbnailUrl ? (
+                        <img
+                          src={item.thumbnailUrl}
+                          alt={item.filename}
+                          draggable={false}
+                          className="h-full w-full object-contain"
+                        />
+                      ) : (
+                        <FileText className="h-8 w-8 text-slate-300" />
+                      )}
+
+                      {sourceFiles[item.fileId]?.file && !item.inspectError && (
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setPreviewState({
+                              filename:
+                                item.page !== null
+                                  ? `${item.filename} — Page ${item.page}`
+                                  : item.filename,
+                              blob: sourceFiles[item.fileId].file,
+                              pageCount: item.pageCount || 1,
+                              initialPage: item.page || 1,
+                              base64: null,
+                            });
+                          }}
+                          className="absolute bottom-1.5 right-1.5 rounded-full bg-slate-900/80 p-1.5 text-white opacity-0 shadow-sm transition-opacity hover:bg-brand group-hover:opacity-100"
+                          aria-label={`Preview ${item.filename}`}
+                          title="Preview"
+                        >
+                          <ZoomIn className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <p
+                      className="mt-2.5 truncate text-xs font-semibold text-slate-900"
+                      title={item.filename}
                     >
-                      <ArrowLeft className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === entries.length - 1}
-                      onClick={() => moveEntry(idx, idx + 1)}
-                      className="inline-flex flex-1 items-center justify-center rounded-md bg-white py-1 text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100 disabled:opacity-35"
-                      aria-label="Move later"
-                    >
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
+                      {item.filename}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {item.inspectError
+                        ? item.inspectError
+                        : item.page !== null
+                          ? `Page ${item.page} of ${item.pageCount}`
+                          : `${item.pageCount ?? "?"} page(s) · ${formatFileSize(item.fileSize)}`}
+                    </p>
+
+                    {canExpand && (
+                      <button
+                        type="button"
+                        disabled={item.expanding}
+                        onClick={() => expandFileItem(item)}
+                        className="mt-2 inline-flex items-center justify-center gap-1.5 rounded-lg border border-brand/30 bg-brand-soft/60 px-2.5 py-1 text-[11px] font-bold text-brand transition-colors hover:bg-brand hover:text-white disabled:opacity-50"
+                        title="Expand into individual pages so you can insert files in between"
+                      >
+                        <Scissors className="h-3 w-3" />
+                        <span>Split into pages</span>
+                      </button>
+                    )}
+
+                    <div className="mt-2 flex items-center justify-between gap-1 border-t border-slate-200/70 pt-2">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveItem(idx, idx - 1)}
+                        className="inline-flex flex-1 items-center justify-center rounded-md bg-white py-1 text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100 disabled:opacity-35"
+                        aria-label="Move earlier"
+                      >
+                        <ArrowLeft className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === items.length - 1}
+                        onClick={() => moveItem(idx, idx + 1)}
+                        className="inline-flex flex-1 items-center justify-center rounded-md bg-white py-1 text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100 disabled:opacity-35"
+                        aria-label="Move later"
+                      >
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
 
               <button
                 type="button"
@@ -324,11 +528,11 @@ export default function MergePage() {
             <h2 className="text-sm font-bold text-slate-900">Merge summary</h2>
             <dl className="mt-3 space-y-2 rounded-xl bg-slate-50 p-3.5 text-xs">
               <div className="flex justify-between">
-                <dt className="text-slate-500">Files queued</dt>
-                <dd className="font-bold text-slate-900">{entries.length}</dd>
+                <dt className="text-slate-500">Items in queue</dt>
+                <dd className="font-bold text-slate-900">{items.length}</dd>
               </div>
               <div className="flex justify-between">
-                <dt className="text-slate-500">Total pages</dt>
+                <dt className="text-slate-500">Total output pages</dt>
                 <dd className="font-bold text-slate-900">{totalKnownPages || "—"}</dd>
               </div>
             </dl>
@@ -338,9 +542,9 @@ export default function MergePage() {
               PDF may not keep cryptographic signatures valid.
             </p>
 
-            {entries.length < 2 && (
+            {!canMerge && (
               <p className="mt-3 rounded-xl bg-amber-50 p-3 text-xs font-medium text-amber-800">
-                Add at least {2 - entries.length} more PDF file to merge.
+                Add another PDF file, or split a multi-page PDF into pages to reorder them.
               </p>
             )}
 
@@ -353,7 +557,7 @@ export default function MergePage() {
             <button
               type="button"
               onClick={handleMerge}
-              disabled={entries.length < 2 || merging}
+              disabled={!canMerge || merging}
               className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-5 py-3.5 text-sm font-bold text-white shadow-md shadow-brand/20 transition-all hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50"
             >
               {merging ? (
@@ -370,13 +574,16 @@ export default function MergePage() {
       )}
 
       <PdfPreviewModal
-        isOpen={previewOpen && Boolean(result)}
-        onClose={() => setPreviewOpen(false)}
-        fileBlob={result ? base64ToBlob(result.pdf_base64) : null}
-        title={result?.filename}
-        pageCount={result?.page_count}
+        isOpen={Boolean(previewState)}
+        onClose={() => setPreviewState(null)}
+        fileBlob={previewState?.blob}
+        title={previewState?.filename}
+        pageCount={previewState?.pageCount}
+        initialPage={previewState?.initialPage || 1}
         onDownload={
-          result ? () => downloadBase64Pdf(result.pdf_base64, result.filename) : undefined
+          previewState?.base64
+            ? () => downloadBase64Pdf(previewState.base64, previewState.filename)
+            : undefined
         }
       />
     </div>

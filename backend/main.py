@@ -221,18 +221,78 @@ async def date_fill(
     }
 
 
+def _merge_pdf_by_plan(pdf_blobs, plan):
+    """Merge whole PDFs or individual 1-based pages according to an explicit plan."""
+    if not isinstance(plan, list) or not plan:
+        raise ValueError("Merge plan must contain at least one item.")
+
+    sources = [None] * len(pdf_blobs)
+    merged = pymupdf.open()
+    try:
+        for entry in plan:
+            if not isinstance(entry, dict):
+                raise ValueError("Invalid merge plan entry.")
+            file_idx = entry.get("file_index")
+            page_num = entry.get("page")
+
+            if isinstance(file_idx, bool) or not isinstance(file_idx, int):
+                raise ValueError("Invalid file index in merge plan.")
+            if file_idx < 0 or file_idx >= len(pdf_blobs):
+                raise ValueError("File index out of range in merge plan.")
+
+            if sources[file_idx] is None:
+                sources[file_idx] = _open_pdf_checked(pdf_blobs[file_idx])
+            source = sources[file_idx]
+
+            if page_num is None:
+                merged.insert_pdf(source, links=True, annots=True, widgets=True)
+            else:
+                if isinstance(page_num, bool) or not isinstance(page_num, int):
+                    raise ValueError("Page number in merge plan must be an integer.")
+                if page_num < 1 or page_num > len(source):
+                    raise ValueError(f"Page must be between 1 and {len(source)}.")
+                merged.insert_pdf(
+                    source,
+                    from_page=page_num - 1,
+                    to_page=page_num - 1,
+                    links=True,
+                    annots=True,
+                    widgets=True,
+                )
+
+        if not merged.page_count:
+            raise ValueError("Merged PDF has no pages.")
+        return merged.tobytes(deflate=True, garbage=3)
+    finally:
+        merged.close()
+        for source in sources:
+            if source is not None:
+                source.close()
+
+
 @app.post("/api/merge")
 async def merge(
     files: List[UploadFile] = File(...),
+    plan_json: str = Form(""),
     session_id: str = Form(""),
 ):
-    if len(files) < 2:
+    if not plan_json.strip() and len(files) < 2:
         raise HTTPException(status_code=400, detail="Upload at least two PDF files to merge.")
+    if not files:
+        raise HTTPException(status_code=400, detail="Upload at least one PDF file to merge.")
 
     started_at = time.perf_counter()
     pdf_blobs = [await item.read() for item in files]
     try:
-        merged_bytes = merge_pdfs(pdf_blobs)
+        if plan_json.strip():
+            try:
+                plan = json.loads(plan_json)
+            except ValueError:
+                raise ValueError("Invalid merge plan payload.")
+            merged_bytes = _merge_pdf_by_plan(pdf_blobs, plan)
+        else:
+            merged_bytes = merge_pdfs(pdf_blobs)
+
         with pymupdf.open(stream=merged_bytes, filetype="pdf") as merged_doc:
             page_count = len(merged_doc)
 

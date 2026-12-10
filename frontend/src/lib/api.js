@@ -127,6 +127,7 @@ export async function controlEngine(action) {
 export async function wakeAndWaitForBackend({
   maxWaitMs = 120000,
   intervalMs = 4000,
+  onWakeStart,
   onProgress,
   signal,
 } = {}) {
@@ -140,6 +141,7 @@ export async function wakeAndWaitForBackend({
 
     if (!wakeSent) {
       wakeSent = true;
+      onWakeStart?.();
       await controlEngine("wake");
       if (signal?.aborted) return false;
     }
@@ -204,11 +206,14 @@ export async function processDateFill(files, selectedDate) {
   return response.json();
 }
 
-export async function mergePdfs(files) {
+export async function mergePdfs(files, plan = null) {
   const formData = new FormData();
   files.forEach((file) => {
     formData.append("files", file, file.name);
   });
+  if (plan) {
+    formData.append("plan_json", JSON.stringify(plan));
+  }
   formData.append("session_id", getSessionId());
   const response = await apiFetch("/api/merge", {
     method: "POST",
