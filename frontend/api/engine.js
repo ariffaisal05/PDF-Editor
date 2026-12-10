@@ -23,7 +23,7 @@ async function resolveContainerId(apiKey) {
   if (configured) return configured;
   if (cachedContainerId) return cachedContainerId;
 
-  const listed = await snapRequest("/containers", apiKey);
+  const listed = await snapRequest("/bootstrap", apiKey);
   if (!listed.ok) {
     throw new Error(
       listed.data?.error || listed.data?.message || `Failed to list containers (${listed.status}).`
@@ -49,7 +49,7 @@ async function resolveContainerId(apiKey) {
       return (hostHint && text.includes(hostHint)) || text.includes("pdf-editor");
     }) || (containers.length === 1 ? containers[0] : null);
 
-  const id = match?.id || match?.container_id || match?.containerId;
+  const id = match?.containerId || match?.id || match?.container_id;
   if (!id) {
     throw new Error("Could not match your PDF Editor container. Set SNAPDEPLOY_CONTAINER_ID.");
   }
