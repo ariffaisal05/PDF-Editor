@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import Dropzone from "../components/Dropzone";
 import PdfPreviewModal from "../components/PdfPreviewModal";
+import ProcessingOverlay from "../components/ProcessingOverlay";
 import { processDateFill } from "../lib/api";
 import {
   base64ToBlob,
@@ -30,7 +31,7 @@ function todayIso() {
   return `${y}-${m}-${d}`;
 }
 
-export default function DateFillerPage() {
+export default function DateFillerPage({ ensureBackendReady, backendStatus }) {
   const addMoreRef = useRef(null);
   const [files, setFiles] = useState([]);
   const [selectedDate, setSelectedDate] = useState(todayIso);
@@ -64,6 +65,11 @@ export default function DateFillerPage() {
     setProcessing(true);
     setError("");
     try {
+      if (ensureBackendReady && !(await ensureBackendReady())) {
+        throw new Error(
+          "Looks like the kitchen is taking a quick break. Please try again in a moment."
+        );
+      }
       const response = await processDateFill(files, selectedDate);
       setBatchResult(response);
     } catch (err) {
@@ -374,6 +380,11 @@ export default function DateFillerPage() {
             ? () => downloadBase64Pdf(previewItem.base64, previewItem.filename)
             : undefined
         }
+      />
+
+      <ProcessingOverlay
+        visible={processing}
+        phase={backendStatus === "ready" ? "working" : "waking"}
       />
     </div>
   );

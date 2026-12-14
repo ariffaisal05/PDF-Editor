@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import Dropzone from "../components/Dropzone";
 import PdfPreviewModal from "../components/PdfPreviewModal";
+import ProcessingOverlay from "../components/ProcessingOverlay";
 import { inspectPdf, mergePdfs } from "../lib/api";
 import {
   base64ToBlob,
@@ -25,12 +26,13 @@ import {
 
 let nextUid = 1;
 
-export default function MergePage() {
+export default function MergePage({ ensureBackendReady, backendStatus }) {
   const addMoreRef = useRef(null);
   const [sourceFiles, setSourceFiles] = useState({});
   const [items, setItems] = useState([]);
   const [dragIndex, setDragIndex] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
+  const [preparing, setPreparing] = useState(false);
   const [merging, setMerging] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
@@ -39,73 +41,85 @@ export default function MergePage() {
   async function addFiles(incoming) {
     setError("");
     setResult(null);
+    setPreparing(true);
 
-    const addedSources = {};
-    const newItems = incoming.map((file) => {
-      const fileId = `src-${nextUid++}`;
-      addedSources[fileId] = {
-        id: fileId,
-        file,
-        pageCount: null,
-        thumbnails: null,
-      };
-      return {
-        id: `item-${nextUid++}`,
-        fileId,
-        filename: file.name,
-        fileSize: file.size,
-        page: null,
-        pageCount: null,
-        thumbnailUrl: null,
-        loadingThumb: true,
-        expanding: false,
-        inspectError: "",
-      };
-    });
+    try {
+      if (ensureBackendReady && !(await ensureBackendReady())) {
+        setError(
+          "Looks like the kitchen is taking a quick break. Please try again in a moment."
+        );
+        return;
+      }
 
-    setSourceFiles((prev) => ({ ...prev, ...addedSources }));
-    setItems((prev) => [...prev, ...newItems]);
+      const addedSources = {};
+      const newItems = incoming.map((file) => {
+        const fileId = `src-${nextUid++}`;
+        addedSources[fileId] = {
+          id: fileId,
+          file,
+          pageCount: null,
+          thumbnails: null,
+        };
+        return {
+          id: `item-${nextUid++}`,
+          fileId,
+          filename: file.name,
+          fileSize: file.size,
+          page: null,
+          pageCount: null,
+          thumbnailUrl: null,
+          loadingThumb: true,
+          expanding: false,
+          inspectError: "",
+        };
+      });
 
-    await Promise.all(
-      newItems.map(async (item) => {
-        const file = addedSources[item.fileId].file;
-        try {
-          const info = await inspectPdf(file, 1);
-          const thumbUrl = info.thumbnails?.[0]?.data_url || null;
-          setSourceFiles((prev) => ({
-            ...prev,
-            [item.fileId]: {
-              ...prev[item.fileId],
-              pageCount: info.page_count,
-            },
-          }));
-          setItems((prev) =>
-            prev.map((entry) =>
-              entry.id === item.id
-                ? {
-                    ...entry,
-                    pageCount: info.page_count,
-                    thumbnailUrl: thumbUrl,
-                    loadingThumb: false,
-                  }
-                : entry
-            )
-          );
-        } catch (err) {
-          setItems((prev) =>
-            prev.map((entry) =>
-              entry.id === item.id
-                ? {
-                    ...entry,
-                    inspectError: err.message || "Unreadable PDF",
-                    loadingThumb: false,
-                  }
-                : entry
-            )
-          );
-        }
-      })
-    );
+      setSourceFiles((prev) => ({ ...prev, ...addedSources }));
+      setItems((prev) => [...prev, ...newItems]);
+
+      await Promise.all(
+        newItems.map(async (item) => {
+          const file = addedSources[item.fileId].file;
+          try {
+            const info = await inspectPdf(file, 1);
+            const thumbUrl = info.thumbnails?.[0]?.data_url || null;
+            setSourceFiles((prev) => ({
+              ...prev,
+              [item.fileId]: {
+                ...prev[item.fileId],
+                pageCount: info.page_count,
+              },
+            }));
+            setItems((prev) =>
+              prev.map((entry) =>
+                entry.id === item.id
+                  ? {
+                      ...entry,
+                      pageCount: info.page_count,
+                      thumbnailUrl: thumbUrl,
+                      loadingThumb: false,
+                    }
+                  : entry
+              )
+            );
+          } catch (err) {
+            setItems((prev) =>
+              prev.map((entry) =>
+                entry.id === item.id
+                  ? {
+                      ...entry,
+                      inspectError: err.message || "Unreadable PDF",
+                      loadingThumb: false,
+                    }
+                  : entry
+              )
+            );
+          }
+        })
+      );
+    } finally {
+      setPreparing(false);
+    }
   }
 
   async function expandFileItem(targetItem) {
@@ -120,6 +134,11 @@ export default function MergePage() {
     );
 
     try {
+      if (ensureBackendReady && !(await ensureBackendReady())) {
+        throw new Error(
+          "Looks like the kitchen is taking a quick break. Please try again in a moment."
+        );
+      }
       let thumbs = source.thumbnails;
       if (!thumbs) {
         const info = await inspectPdf(source.file, 60);
@@ -215,6 +234,11 @@ export default function MergePage() {
     setError("");
 
     try {
+      if (ensureBackendReady && !(await ensureBackendReady())) {
+        throw new Error(
+          "Looks like the kitchen is taking a quick break. Please try again in a moment."
+        );
+      }
       const fileIndexById = new Map();
       const referencedFiles = [];
       const plan = [];
@@ -271,12 +295,19 @@ export default function MergePage() {
       </div>
 
       {items.length === 0 ? (
-        <Dropzone
-          multiple
-          buttonLabel="Select PDF files"
-          helperText="or drop PDFs here to merge"
-          onFilesSelected={addFiles}
-        />
+        <div className="space-y-4">
+          <Dropzone
+            multiple
+            buttonLabel="Select PDF files"
+            helperText="or drop PDFs here to merge"
+            onFilesSelected={addFiles}
+          />
+          {error && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+              {error}
+            </div>
+          )}
+        </div>
       ) : result ? (
         <div className="mx-auto max-w-xl rounded-2xl border border-emerald-200 bg-white p-8 text-center shadow-sm">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
@@ -585,6 +616,11 @@ export default function MergePage() {
             ? () => downloadBase64Pdf(previewState.base64, previewState.filename)
             : undefined
         }
+      />
+
+      <ProcessingOverlay
+        visible={preparing || merging}
+        phase={backendStatus === "ready" ? "working" : "waking"}
       />
     </div>
   );

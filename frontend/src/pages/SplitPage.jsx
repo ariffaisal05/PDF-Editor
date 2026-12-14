@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import Dropzone from "../components/Dropzone";
 import PdfPreviewModal from "../components/PdfPreviewModal";
+import ProcessingOverlay from "../components/ProcessingOverlay";
 import { inspectPdf, splitPdf } from "../lib/api";
 import {
   base64ToBlob,
@@ -49,7 +50,7 @@ function formatPartLabel(pages) {
   return `Pages ${pages.join(", ")}`;
 }
 
-export default function SplitPage() {
+export default function SplitPage({ ensureBackendReady, backendStatus }) {
   const [file, setFile] = useState(null);
   const [pageCount, setPageCount] = useState(0);
   const [thumbnails, setThumbnails] = useState([]);
@@ -105,6 +106,11 @@ export default function SplitPage() {
     setSplitAfterPages([]);
 
     try {
+      if (ensureBackendReady && !(await ensureBackendReady())) {
+        throw new Error(
+          "Looks like the kitchen is taking a quick break. Please try again in a moment."
+        );
+      }
       const info = await inspectPdf(picked, 60);
       setPageCount(info.page_count);
       setThumbnails(info.thumbnails || []);
@@ -169,6 +175,11 @@ export default function SplitPage() {
     setSplitting(true);
     setError("");
     try {
+      if (ensureBackendReady && !(await ensureBackendReady())) {
+        throw new Error(
+          "Looks like the kitchen is taking a quick break. Please try again in a moment."
+        );
+      }
       const response =
         mode === "visual"
           ? await splitPdf(file, "groups", "", parts)
@@ -204,7 +215,7 @@ export default function SplitPage() {
         )}
       </div>
 
-      {!file ? (
+      {!file || inspecting ? (
         <div className="space-y-4">
           <Dropzone
             multiple={false}
@@ -217,11 +228,6 @@ export default function SplitPage() {
               {error}
             </div>
           )}
-        </div>
-      ) : inspecting ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white py-20 text-slate-500">
-          <Loader2 className="h-8 w-8 animate-spin text-brand" />
-          <p className="mt-3 text-sm font-medium">Loading PDF pages…</p>
         </div>
       ) : outputs ? (
         <div className="space-y-6">
@@ -642,6 +648,11 @@ export default function SplitPage() {
             ? () => downloadBase64Pdf(previewState.base64, previewState.filename)
             : undefined
         }
+      />
+
+      <ProcessingOverlay
+        visible={inspecting || splitting}
+        phase={backendStatus === "ready" ? "working" : "waking"}
       />
     </div>
   );

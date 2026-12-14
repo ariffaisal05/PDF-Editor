@@ -2,9 +2,11 @@ import { useState } from "react";
 import {
   Activity,
   Database,
+  ExternalLink,
   Loader2,
   Lock,
   LogOut,
+  Power,
   RefreshCw,
 } from "lucide-react";
 import { fetchAnalytics } from "../lib/api";
@@ -243,7 +245,14 @@ function TimelineChart({ timeline }) {
   );
 }
 
-export default function AdminPage({ onExit }) {
+export default function AdminPage({
+  onExit,
+  backendStatus = "ready",
+  wakeSeconds = 0,
+  backendHealthUrl,
+  onToggleEngine,
+  ensureBackendReady,
+}) {
   const [password, setPassword] = useState("");
   const [unlockedPassword, setUnlockedPassword] = useState("");
   const [days, setDays] = useState(7);
@@ -255,6 +264,9 @@ export default function AdminPage({ onExit }) {
     setLoading(true);
     setError("");
     try {
+      if (ensureBackendReady && !(await ensureBackendReady())) {
+        throw new Error("Backend is still offline. Try waking the engine and retry.");
+      }
       const summary = await fetchAnalytics(pwd, selectedDays);
       setData(summary);
       setUnlockedPassword(pwd);
@@ -299,6 +311,17 @@ export default function AdminPage({ onExit }) {
           <p className="mt-1 text-center text-xs text-slate-500">
             Enter your admin password to unlock private traffic metrics.
           </p>
+
+          {backendStatus === "waking" && (
+            <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-center text-xs font-medium text-amber-700">
+              Waking engine…{wakeSeconds > 0 ? ` ${wakeSeconds}s` : ""}
+            </p>
+          )}
+          {(backendStatus === "stopped" || backendStatus === "offline") && (
+            <p className="mt-3 rounded-xl bg-slate-100 px-3 py-2 text-center text-xs font-medium text-slate-600">
+              Engine is currently off — unlocking will wake it automatically.
+            </p>
+          )}
 
           <label
             htmlFor="admin-password"
@@ -366,6 +389,61 @@ export default function AdminPage({ onExit }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {backendStatus === "ready" && (
+            <button
+              type="button"
+              onClick={onToggleEngine}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
+              title="Engine is ON — click to turn OFF"
+            >
+              <Power className="h-3.5 w-3.5" />
+              Engine ON
+            </button>
+          )}
+          {backendStatus === "waking" && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-700"
+              title="Waking up the free-tier backend server (usually 60–90s)"
+            >
+              <span className="h-2 w-2 animate-pulse rounded-full bg-amber-500" />
+              Waking engine…{wakeSeconds > 0 ? ` ${wakeSeconds}s` : ""}
+            </span>
+          )}
+          {backendStatus === "stopping" && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-600"
+              title="Stopping backend container"
+            >
+              <span className="h-2 w-2 animate-pulse rounded-full bg-slate-400" />
+              Stopping…
+            </span>
+          )}
+          {(backendStatus === "stopped" || backendStatus === "offline") && (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={onToggleEngine}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100"
+                title="Engine is OFF — click to turn ON"
+              >
+                <Power className="h-3.5 w-3.5" />
+                Engine OFF
+              </button>
+              {backendStatus === "offline" && backendHealthUrl && (
+                <a
+                  href={backendHealthUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                  title="Open backend wake page directly"
+                  aria-label="Open backend wake page directly"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+            </div>
+          )}
+
           <div className="flex rounded-xl border border-slate-200 bg-white p-1">
             {RANGE_OPTIONS.map((opt) => (
               <button

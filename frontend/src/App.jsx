@@ -34,8 +34,14 @@ export default function App() {
   const [backendStatus, setBackendStatus] = useState("waking");
   const [wakeSeconds, setWakeSeconds] = useState(0);
   const [toast, setToast] = useState(null);
+  const activeViewRef = useRef(activeView);
+  const backendStatusRef = useRef("waking");
   const wakeAbortRef = useRef(null);
+  const wakePromiseRef = useRef(null);
   const toastTimerRef = useRef(null);
+
+  activeViewRef.current = activeView;
+  backendStatusRef.current = backendStatus;
 
   const showToast = useCallback((nextToast, autoHideMs = 0) => {
     if (toastTimerRef.current) {
@@ -64,13 +70,14 @@ export default function App() {
     const controller = new AbortController();
     wakeAbortRef.current = controller;
 
+    backendStatusRef.current = "waking";
     setBackendStatus("waking");
     setWakeSeconds(0);
 
-    wakeAndWaitForBackend({
+    const promise = wakeAndWaitForBackend({
       signal: controller.signal,
       onWakeStart: () => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && activeViewRef.current === "admin") {
           showToast({
             avatar: "/avatars/avatar-3.png",
             title: "Hi there!",
@@ -86,18 +93,24 @@ export default function App() {
         }
       },
     }).then((ready) => {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) return false;
+      if (wakePromiseRef.current === promise) {
+        wakePromiseRef.current = null;
+      }
       if (ready) {
+        backendStatusRef.current = "ready";
         setBackendStatus("ready");
-        showToast(
-          {
-            avatar: "/avatars/avatar-4.png",
-            title: "Engine is ON!",
-            message: "You're all set—start using the tools right away.",
-            tone: "emerald",
-          },
-          6000
-        );
+        if (activeViewRef.current === "admin") {
+          showToast(
+            {
+              avatar: "/avatars/avatar-4.png",
+              title: "Engine is ON!",
+              message: "You're all set—start using the tools right away.",
+              tone: "emerald",
+            },
+            6000
+          );
+        }
         try {
           const key = "pdf_editor_session_logged";
           if (!sessionStorage.getItem(key)) {
@@ -107,11 +120,26 @@ export default function App() {
         } catch {
           logSession();
         }
-      } else {
-        setBackendStatus("offline");
+        return true;
       }
+      backendStatusRef.current = "offline";
+      setBackendStatus("offline");
+      return false;
     });
+
+    wakePromiseRef.current = promise;
+    return promise;
   }, [showToast]);
+
+  const ensureBackendReady = useCallback(() => {
+    if (backendStatusRef.current === "ready") {
+      return Promise.resolve(true);
+    }
+    if (wakePromiseRef.current) {
+      return wakePromiseRef.current;
+    }
+    return runHealthCheck();
+  }, [runHealthCheck]);
 
   useEffect(() => {
     runHealthCheck();
@@ -121,36 +149,56 @@ export default function App() {
     };
   }, [runHealthCheck]);
 
+  useEffect(() => {
+    if (activeView !== "admin") {
+      dismissToast();
+    } else if (backendStatusRef.current === "waking") {
+      showToast({
+        avatar: "/avatars/avatar-3.png",
+        title: "Hi there!",
+        message:
+          "Please wait a moment while the engine wakes up before using the tools.",
+        tone: "amber",
+      });
+    }
+  }, [activeView, dismissToast, showToast]);
+
   const toggleEngine = useCallback(async () => {
-    if (backendStatus === "ready") {
+    if (backendStatusRef.current === "ready") {
       if (!window.confirm("Turn off the PDF engine to save free hours? Active jobs will stop.")) {
         return;
       }
       wakeAbortRef.current?.abort();
+      wakePromiseRef.current = null;
+      backendStatusRef.current = "stopping";
       setBackendStatus("stopping");
       const res = await controlEngine("stop");
       if (res.ok) {
+        backendStatusRef.current = "stopped";
         setBackendStatus("stopped");
-        showToast(
-          {
-            avatar: "/avatars/avatar-2.png",
-            title: "Engine is OFF!",
-            message: "Click the Engine OFF button anytime to turn it back on.",
-            tone: "slate",
-          },
-          6000
-        );
+        if (activeViewRef.current === "admin") {
+          showToast(
+            {
+              avatar: "/avatars/avatar-2.png",
+              title: "Engine is OFF!",
+              message: "Click the Engine OFF button anytime to turn it back on.",
+              tone: "slate",
+            },
+            6000
+          );
+        }
       } else {
+        backendStatusRef.current = "ready";
         setBackendStatus("ready");
         if (res.error) window.alert(res.error);
       }
       return;
     }
 
-    if (backendStatus === "stopped" || backendStatus === "offline") {
+    if (backendStatusRef.current === "stopped" || backendStatusRef.current === "offline") {
       runHealthCheck();
     }
-  }, [backendStatus, runHealthCheck, showToast]);
+  }, [runHealthCheck, showToast]);
 
   useEffect(() => {
     const onPopState = () => setActiveView(viewFromLocation());
@@ -169,16 +217,9 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F6F7FB]">
-      <Navbar
-        activeView={activeView}
-        onNavigate={navigate}
-        backendStatus={backendStatus}
-        wakeSeconds={wakeSeconds}
-        backendHealthUrl={`${API_BASE}/health`}
-        onToggleEngine={toggleEngine}
-      />
+      <Navbar activeView={activeView} onNavigate={navigate} />
 
-      {toast && (
+      {activeView === "admin" && toast && (
         <div
           role="status"
           className={`fixed right-4 top-[72px] z-40 flex w-[calc(100vw-2rem)] max-w-sm items-center gap-3 rounded-2xl border bg-white/95 p-3 shadow-xl backdrop-blur ${
@@ -212,15 +253,33 @@ export default function App() {
       <main className="flex-1">
         {activeView === "home" && <HomePage onNavigate={navigate} />}
         <div className={activeView === "date-filler" ? "" : "hidden"}>
-          <DateFillerPage />
+          <DateFillerPage
+            ensureBackendReady={ensureBackendReady}
+            backendStatus={backendStatus}
+          />
         </div>
         <div className={activeView === "merge" ? "" : "hidden"}>
-          <MergePage />
+          <MergePage
+            ensureBackendReady={ensureBackendReady}
+            backendStatus={backendStatus}
+          />
         </div>
         <div className={activeView === "split" ? "" : "hidden"}>
-          <SplitPage />
+          <SplitPage
+            ensureBackendReady={ensureBackendReady}
+            backendStatus={backendStatus}
+          />
         </div>
-        {activeView === "admin" && <AdminPage onExit={() => navigate("home")} />}
+        {activeView === "admin" && (
+          <AdminPage
+            onExit={() => navigate("home")}
+            backendStatus={backendStatus}
+            wakeSeconds={wakeSeconds}
+            backendHealthUrl={`${API_BASE}/health`}
+            onToggleEngine={toggleEngine}
+            ensureBackendReady={ensureBackendReady}
+          />
+        )}
       </main>
 
       <footer className="border-t border-slate-200/80 bg-white py-5">
