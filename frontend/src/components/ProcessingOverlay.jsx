@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
 
 const KITCHEN_STAGES = [
   {
@@ -63,9 +62,8 @@ export default function ProcessingOverlay({ visible, phase = "working" }) {
             className="mx-auto h-24 w-24 object-contain"
           />
 
-          <h2 className="mt-4 inline-flex items-center justify-center gap-2 text-lg font-extrabold tracking-tight text-slate-900">
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-brand" />
-            <span>{current.title}</span>
+          <h2 className="mt-4 text-lg font-extrabold tracking-tight text-slate-900">
+            {current.title}
           </h2>
           <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
             {current.subtitle}
@@ -78,7 +76,7 @@ export default function ProcessingOverlay({ visible, phase = "working" }) {
               key={idx}
               className={`h-2 rounded-full transition-all duration-300 ${
                 idx === stageIdx
-                  ? "w-6 bg-brand"
+                  ? "w-6 animate-pulse bg-brand"
                   : "w-2 bg-slate-200"
               }`}
             />
