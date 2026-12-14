@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import Navbar from "./components/Navbar";
-import { API_BASE, controlEngine, logSession, wakeAndWaitForBackend } from "./lib/api";
+import {
+  API_BASE,
+  checkHealth,
+  controlEngine,
+  logSession,
+  wakeAndWaitForBackend,
+} from "./lib/api";
 import AdminPage from "./pages/AdminPage";
 import DateFillerPage from "./pages/DateFillerPage";
 import HomePage from "./pages/HomePage";
@@ -131,12 +137,14 @@ export default function App() {
     return promise;
   }, [showToast]);
 
-  const ensureBackendReady = useCallback(() => {
-    if (backendStatusRef.current === "ready") {
-      return Promise.resolve(true);
-    }
+  const ensureBackendReady = useCallback(async () => {
     if (wakePromiseRef.current) {
       return wakePromiseRef.current;
+    }
+    if (backendStatusRef.current === "ready") {
+      if (await checkHealth()) {
+        return true;
+      }
     }
     return runHealthCheck();
   }, [runHealthCheck]);
